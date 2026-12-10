@@ -1,6 +1,6 @@
-# Arquitectura Kafka de RutaExpress: 1 Zookeeper + 3 brokers.
+# Arquitectura Kafka de RutaExpress: 3 Zookeeper (ensemble) + 3 brokers.
 #
-#   docker compose up -d                       # Zookeeper, 3 brokers y creación de tópicos
+#   docker compose up -d                       # 3 Zookeeper, 3 brokers y creación de tópicos
 #   docker compose --profile app up -d --build # además, este microservicio (kafka-admin)
 #
 # Kafka-UI está en docker-compose.kafka-ui.yml y se une a la misma red.
@@ -9,13 +9,44 @@
 x-kafka-broker: &kafka-broker
   image: confluentinc/cp-kafka:7.9.6
   restart: unless-stopped
+  # Los brokers arrancan cuando el ensemble de Zookeeper ya tiene quórum.
   depends_on:
-    zookeeper:
+    zookeeper-1:
+      condition: service_healthy
+    zookeeper-2:
+      condition: service_healthy
+    zookeeper-3:
       condition: service_healthy
   networks: [kafka]
 
+# Configuración común de los 3 nodos de Zookeeper.
+x-zookeeper: &zookeeper
+  image: confluentinc/cp-zookeeper:7.9.6
+  restart: unless-stopped
+  healthcheck:
+    # srvr responde "Mode: leader" o "Mode: follower" solo cuando el nodo es parte de un
+    # ensemble con quórum; mientras tanto el nodo no se considera sano.
+    test: ["CMD-SHELL", "echo srvr | nc -w 2 localhost 2181 | grep -q Mode"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+  networks: [kafka]
+
+x-zookeeper-env: &zookeeper-env
+  ZOOKEEPER_CLIENT_PORT: 2181
+  ZOOKEEPER_TICK_TIME: 2000
+  # Ticks que un seguidor tiene para conectarse al líder (5 x 2 s) y para no quedar atrasado (2 x 2 s).
+  ZOOKEEPER_INIT_LIMIT: 5
+  ZOOKEEPER_SYNC_LIMIT: 2
+  # Miembros del ensemble: host:puerto_seguidores:puerto_elección_de_líder.
+  ZOOKEEPER_SERVERS: zookeeper-1:2888:3888;zookeeper-2:2888:3888;zookeeper-3:2888:3888
+  # Permite el comando srvr que usa el healthcheck.
+  KAFKA_OPTS: "-Dzookeeper.4lw.commands.whitelist=srvr,ruok,mntr"
+  KAFKA_HEAP_OPTS: "${ZOOKEEPER_HEAP_OPTS:--Xms128m -Xmx256m}"
+
 x-kafka-env: &kafka-env
-  KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+  # Los brokers conocen los 3 nodos: si uno cae, siguen conectados a los otros dos.
+  KAFKA_ZOOKEEPER_CONNECT: zookeeper-1:2181,zookeeper-2:2181,zookeeper-3:2181
   # INTERNAL: tráfico entre brokers y contenedores de la red "rutaexpress-kafka".
   # EXTERNAL: clientes que corren fuera de Docker (IntelliJ, el host o otra máquina).
   KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
@@ -31,22 +62,41 @@ x-kafka-env: &kafka-env
   KAFKA_HEAP_OPTS: "${KAFKA_HEAP_OPTS:--Xms256m -Xmx512m}"
 
 services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.9.6
-    container_name: rutaexpress-zookeeper
-    restart: unless-stopped
+  # Ensemble de 3 nodos: tolera la caída de 1 (quedan 2 de 3 = mayoría).
+  zookeeper-1:
+    <<: *zookeeper
+    container_name: rutaexpress-zookeeper-1
+    hostname: zookeeper-1
     environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
+      <<: *zookeeper-env
+      ZOOKEEPER_SERVER_ID: 1
     volumes:
+      # Reutiliza los volúmenes del Zookeeper único anterior: conserva los metadatos del
+      # clúster (tópicos, cluster id) al migrar. Los nodos 2 y 3 se sincronizan desde él.
       - zookeeper-data:/var/lib/zookeeper/data
       - zookeeper-log:/var/lib/zookeeper/log
-    healthcheck:
-      test: ["CMD-SHELL", "echo srvr | nc -w 2 localhost 2181 | grep -q Mode"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-    networks: [kafka]
+
+  zookeeper-2:
+    <<: *zookeeper
+    container_name: rutaexpress-zookeeper-2
+    hostname: zookeeper-2
+    environment:
+      <<: *zookeeper-env
+      ZOOKEEPER_SERVER_ID: 2
+    volumes:
+      - zookeeper-2-data:/var/lib/zookeeper/data
+      - zookeeper-2-log:/var/lib/zookeeper/log
+
+  zookeeper-3:
+    <<: *zookeeper
+    container_name: rutaexpress-zookeeper-3
+    hostname: zookeeper-3
+    environment:
+      <<: *zookeeper-env
+      ZOOKEEPER_SERVER_ID: 3
+    volumes:
+      - zookeeper-3-data:/var/lib/zookeeper/data
+      - zookeeper-3-log:/var/lib/zookeeper/log
 
   kafka-1:
     <<: *kafka-broker
@@ -156,6 +206,10 @@ networks:
 volumes:
   zookeeper-data:
   zookeeper-log:
+  zookeeper-2-data:
+  zookeeper-2-log:
+  zookeeper-3-data:
+  zookeeper-3-log:
   kafka-1-data:
   kafka-2-data:
   kafka-3-data:
