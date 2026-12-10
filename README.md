@@ -52,11 +52,11 @@ Este repositorio incluye la arquitectura Kafka del proyecto:
 
 | Archivo | Levanta |
 | --- | --- |
-| `docker-compose.yml` | 1 Zookeeper, 3 brokers Kafka (`kafka-1..3`), creación de los tópicos y, con el perfil `app`, este microservicio |
+| `docker-compose.yml` | 3 Zookeeper (ensemble), 3 brokers Kafka (`kafka-1..3`), creación de los tópicos y, con el perfil `app`, este microservicio |
 | `docker-compose.kafka-ui.yml` | Kafka-UI (Kafbat UI) para administrar brokers y tópicos |
 
 ```powershell
-# 1. Zookeeper, 3 brokers y tópicos
+# 1. 3 Zookeeper, 3 brokers y tópicos
 docker compose up -d
 docker compose ps        # kafka-init-topics debe terminar con "Exited (0)"
 
@@ -69,7 +69,8 @@ docker compose --profile app up -d --build
 
 Detalles de la arquitectura:
 
-- Zookeeper gestiona los metadatos del clúster; los brokers 1, 2 y 3 se registran en él.
+- Zookeeper gestiona los metadatos del clúster (brokers vivos, líderes de partición, tópicos). Corre como **ensemble de 3 nodos** (`zookeeper-1..3`): las decisiones requieren mayoría (2 de 3), así que tolera la caída de un nodo sin detener el clúster. Por eso son 3 y no 2: con 2 nodos la caída de uno deja sin mayoría.
+- Cada nodo tiene su `ZOOKEEPER_SERVER_ID` y la lista común `ZOOKEEPER_SERVERS`; los puertos 2888 (sincronización con el líder) y 3888 (elección de líder) solo se usan dentro de la red Docker. Los brokers se conectan a los tres (`KAFKA_ZOOKEEPER_CONNECT`).
 - Cada broker tiene dos listeners: `INTERNAL` (`kafka-N:29092`) para la red Docker `rutaexpress-kafka` y `EXTERNAL` (`localhost:9092`, `9093`, `9094`) para clientes fuera de Docker, como IntelliJ.
 - Replicación por defecto 3 y `min.insync.replicas=2`: el clúster sigue aceptando escrituras con un broker caído.
 - `auto.create.topics.enable=false`: los tópicos se crean con `kafka-init-topics` o con esta API.
@@ -79,7 +80,7 @@ Detalles de la arquitectura:
 
 ### Despliegue en EC2
 
-Recomendado: Zookeeper, los 3 brokers, Kafka-UI, kafka-admin y kafka-analytics en **una misma EC2**
+Recomendado: los 3 Zookeeper, los 3 brokers, Kafka-UI, kafka-admin y kafka-analytics en **una misma EC2**
 (mínimo 4 GB de RAM, por ejemplo t3.medium; con 8 GB va holgado), porque comparten la red Docker
 `rutaexpress-kafka`. Los demás microservicios (Shipments) se conectan desde sus propias EC2.
 
@@ -99,6 +100,8 @@ Recomendado: Zookeeper, los 3 brokers, Kafka-UI, kafka-admin y kafka-analytics e
 Comprobar el clúster:
 
 ```powershell
+# Cada nodo de Zookeeper debe responder "Mode: leader" (uno) o "Mode: follower" (dos)
+foreach ($n in 1,2,3) { docker exec rutaexpress-zookeeper-$n bash -c "echo srvr | nc localhost 2181" | Select-String "Mode" }
 docker exec rutaexpress-kafka-1 kafka-broker-api-versions --bootstrap-server kafka-1:29092 | Select-String "id:"
 docker exec rutaexpress-kafka-1 kafka-topics --bootstrap-server kafka-1:29092 --describe --topic rutaexpress.shipments.events.v1
 Invoke-RestMethod http://localhost:8090/api/v1/admin/cluster
