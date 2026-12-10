@@ -14,8 +14,8 @@ app:
     default-replication-factor: ${KAFKA_DEFAULT_REPLICATION_FACTOR:3}
     default-retention-ms: ${KAFKA_DEFAULT_RETENTION_MS:604800000}
     write-enabled: ${KAFKA_ADMIN_WRITE_ENABLED:true}
-    analytics-topics: ${KAFKA_ANALYTICS_TOPICS:rutaexpress.shipments.events.v1,rutaexpress.shipments.analytics.v1,rutaexpress.audit.timeline.v1,rutaexpress.shipments.events.v1.DLT}
-    protected-topics: ${KAFKA_PROTECTED_TOPICS:rutaexpress.shipments.events.v1,rutaexpress.shipments.analytics.v1,rutaexpress.audit.timeline.v1,rutaexpress.shipments.events.v1.DLT,__consumer_offsets}
+    analytics-topics: ${KAFKA_ANALYTICS_TOPICS:rutaexpress.shipments.events.v1,rutaexpress.shipments.analytics.v1,rutaexpress.audit.timeline.v1,rutaexpress.shipments.events.v1.DLT,rutaexpress.shipments.gps.v1}
+    protected-topics: ${KAFKA_PROTECTED_TOPICS:rutaexpress.shipments.events.v1,rutaexpress.shipments.analytics.v1,rutaexpress.audit.timeline.v1,rutaexpress.shipments.events.v1.DLT,rutaexpress.shipments.gps.v1,__consumer_offsets}
 
 management:
   endpoints:
